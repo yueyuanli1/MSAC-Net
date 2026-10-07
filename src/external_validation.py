@@ -63,6 +63,49 @@ THRESHOLD_STRATEGIES = ["argmax", "youden", "fixed"]
 # Threshold strategies (class-imbalance-aware)
 # ---------------------------------------------------------------------------
 
+def load_fold_threshold(checkpoint_root, fold_idx):
+    """
+    Read the Decision threshold saved during training
+    for the corresponding fold.
+
+    Example:
+        checkpoint_root/fold_1/best_metrics.txt
+        -> Decision threshold: 0.6387
+    """
+
+    metrics_file = os.path.join(
+        checkpoint_root,
+        f"fold_{fold_idx}",
+        "best_metrics.txt"
+    )
+
+    if not os.path.exists(metrics_file):
+        raise FileNotFoundError(
+            f"Training metrics file not found for fold {fold_idx}: "
+            f"{metrics_file}"
+        )
+
+    with open(metrics_file, "r") as f:
+        for line in f:
+            match = re.search(
+                r"Decision threshold:\s*([-+]?\d*\.?\d+)",
+                line
+            )
+
+            if match:
+                threshold = float(match.group(1))
+
+                print(
+                    f"Fold {fold_idx}: "
+                    f"loaded training threshold = {threshold:.6f}"
+                )
+
+                return threshold
+
+    raise ValueError(
+        f"Decision threshold not found in {metrics_file}"
+    )
+
 def predict_from_scores(scores, threshold, positive_label=0):
     scores = np.asarray(scores).astype(float)
     negative_label = 1 - positive_label
@@ -928,17 +971,6 @@ def auto_detect_threshold(checkpoint_root, threshold_fold=None):#选择threshold
 def main():
     args = parse_args()
     print(f"DEBUG threshold_value    = {args.threshold_value}")
-    # --- Auto-detect threshold if needed ---
-    if args.threshold_strategy == "fixed" and args.threshold_value is None:
-        detected = auto_detect_threshold(
-            args.checkpoint_root,
-            args.threshold_fold
-        )
-        if detected is not None:
-            args.threshold_value = detected
-        else:
-            print("Falling back to threshold_strategy=argmax.")
-            args.threshold_strategy = "argmax"
 
     # --- Device ---
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -1000,50 +1032,115 @@ def main():
     fold_metrics_all = []
 
     for fold_idx in folds_to_eval:
-        fold_dir = os.path.join(args.checkpoint_root, f"fold_{fold_idx}")
-        checkpoint_path = os.path.join(fold_dir, "best_model.pth")
+
+        fold_dir = os.path.join(
+            args.checkpoint_root,
+            f"fold_{fold_idx}"
+        )
+
+        checkpoint_path = os.path.join(
+            fold_dir,
+            "best_model.pth"
+        )
+
         if not os.path.exists(checkpoint_path):
-            print(f"WARNING: {checkpoint_path} not found, trying fallback_model.pth")
-            checkpoint_path = os.path.join(fold_dir, "fallback_model.pth")
+            print(
+                f"WARNING: {checkpoint_path} not found, "
+                f"trying fallback_model.pth"
+            )
+
+            checkpoint_path = os.path.join(
+                fold_dir,
+                "fallback_model.pth"
+            )
+
         if not os.path.exists(checkpoint_path):
-            print(f"ERROR: No checkpoint found for fold {fold_idx}, skipping.")
+            print(
+                f"ERROR: No checkpoint found for fold "
+                f"{fold_idx}, skipping."
+            )
             continue
 
         print(f"\n--- Fold {fold_idx} ---")
         print(f"Loading: {checkpoint_path}")
 
-        model = build_model(args, device)
-        model = load_checkpoint(model, checkpoint_path, device)
+        # ============================================================
+        # IMPORTANT:
+        # Each Fold uses its own training threshold
+        # ============================================================
 
-        logits, labels = run_inference(model, loader, device, modalities_list, args.use_seg)
-        probs = F.softmax(torch.as_tensor(logits, dtype=torch.float32), dim=1).numpy()
+        fold_threshold = load_fold_threshold(
+            args.checkpoint_root,
+            fold_idx
+        )
+
+        model = build_model(args, device)
+
+        model = load_checkpoint(
+            model,
+            checkpoint_path,
+            device
+        )
+
+        logits, labels = run_inference(
+            model,
+            loader,
+            device,
+            modalities_list,
+            args.use_seg
+        )
+
+        probs = F.softmax(
+            torch.as_tensor(logits, dtype=torch.float32),
+            dim=1
+        ).numpy()
 
         all_fold_probs.append(probs)
+
         fold_logits_dict[fold_idx] = {
             "logits": logits,
             "probs": probs,
             "labels": labels,
+            "threshold": fold_threshold,
         }
 
-        # Per-fold metrics (informational)
-        fold_preds_raw = np.argmax(probs, axis=1)
-        fold_scores = probs[:, args.positive_label]
+        # ------------------------------------------------------------
+        # Per-fold metrics using THIS Fold's own threshold
+        # ------------------------------------------------------------
+
+        fold_preds_raw = np.argmax(
+            probs,
+            axis=1
+        )
+
+        fold_scores = probs[
+            :, args.positive_label
+        ]
+
         fold_metrics, fold_preds, _ = apply_threshold_strategy(
-            labels, fold_preds_raw, fold_scores,
+            labels,
+            fold_preds_raw,
+            fold_scores,
             positive_label=args.positive_label,
-            threshold_strategy=args.threshold_strategy,
-            threshold_value=args.threshold_value,
+            threshold_strategy="fixed",
+            threshold_value=fold_threshold,
             logits=logits,
             calibration_bins=args.calibration_bins,
         )
-        # Store thresholded predictions for later use
+
         fold_metrics_all.append(fold_metrics)
+
         fold_logits_dict[fold_idx]["preds"] = fold_preds
-        print(f"Fold {fold_idx} ACC={fold_metrics['ACC']:.4f}  "
-              f"AUC={fold_metrics['AUC_raw']:.4f}  "
-              f"SEN={fold_metrics['SEN']:.4f}  "
-              f"SPE={fold_metrics['SPE']:.4f}  "
-              f"ECE={fold_metrics['ECE']:.4f}")
+
+        print(
+            f"Fold {fold_idx}: "
+            f"threshold={fold_threshold:.6f}  "
+            f"ACC={fold_metrics['ACC']:.4f}  "
+            f"AUC={fold_metrics['AUC_raw']:.4f}  "
+            f"SEN={fold_metrics['SEN']:.4f}  "
+            f"SPE={fold_metrics['SPE']:.4f}  "
+            f"F1={fold_metrics['F1']:.4f}"
+        )
 
     if not all_fold_probs:
         print("ERROR: No valid folds found. Aborting.")
@@ -1051,8 +1148,6 @@ def main():
 
     # --- Ensemble (soft voting) ---
     print(f"\n--- Ensemble ({len(all_fold_probs)} folds, soft voting) ---")
-    ensemble_probs = np.mean(all_fold_probs, axis=0)
-    ensemble_logits = np.log(np.clip(ensemble_probs, 1e-12, 1.0))  # approx inverse softmax for calibration
     ensemble_probs = np.mean(all_fold_probs,axis=0)
     ensemble_logits = np.log(np.clip(ensemble_probs,1e-12,1.0))
 
@@ -1060,19 +1155,6 @@ def main():
     final_labels = fold_logits_dict[folds_to_eval[0]]["labels"]
     final_preds_raw = np.argmax(ensemble_probs, axis=1)
     final_scores = ensemble_probs[:, args.positive_label]
-
-    final_labels = fold_logits_dict[
-        folds_to_eval[0]
-    ]["labels"]
-
-    final_preds_raw = np.argmax(
-        ensemble_probs,
-        axis=1
-    )
-
-    final_scores = ensemble_probs[
-        :, args.positive_label
-    ]
 
     save_external_ensemble_roc(
         labels=final_labels,
@@ -1091,14 +1173,77 @@ def main():
     )
 
     # --- Apply threshold strategy (argmax or youden) ---
+    if args.threshold_value is not None:
+        ensemble_threshold = float(args.threshold_value)
+    else:
+        ensemble_thresholds = [
+            fold_logits_dict[fi]["threshold"]
+            for fi in folds_to_eval
+            if fi in fold_logits_dict
+        ]
+
+        if not ensemble_thresholds:
+            raise ValueError(
+                "No fold-specific thresholds found for Ensemble evaluation."
+            )
+
+        ensemble_threshold = float(
+            np.median(ensemble_thresholds)
+        )
+
+    print("\n" + "=" * 70)
+    print("Ensemble Threshold")
+    print("=" * 70)
+    print(
+        "Fold thresholds: "
+        + ", ".join(
+            f"Fold {fi}={fold_logits_dict[fi]['threshold']:.6f}"
+            for fi in folds_to_eval
+            if fi in fold_logits_dict
+        )
+    )
+    print(
+        f"Ensemble threshold (median): "
+        f"{ensemble_threshold:.6f}"
+    )
+    print("=" * 70)
+
     final_metrics, final_preds, decision_threshold = apply_threshold_strategy(
-        final_labels, final_preds_raw, final_scores,
+        final_labels,
+        final_preds_raw,
+        final_scores,
         positive_label=args.positive_label,
-        threshold_strategy=args.threshold_strategy,
-        threshold_value=args.threshold_value,
+        threshold_strategy="fixed",
+        threshold_value=ensemble_threshold,
         logits=ensemble_logits,
         calibration_bins=args.calibration_bins,
     )
+
+    print("\n" + "=" * 70)
+    print("External Ensemble Prediction Distribution")
+    print("=" * 70)
+
+    print("Ensemble score statistics:")
+    print(f"min    = {final_scores.min():.6f}")
+    print(f"max    = {final_scores.max():.6f}")
+    print(f"mean   = {final_scores.mean():.6f}")
+    print(f"median = {np.median(final_scores):.6f}")
+    print(f"std    = {final_scores.std():.6f}")
+
+    print("\nThreshold:")
+    print(f"threshold = {ensemble_threshold:.6f}")
+
+    print("\nPrediction distribution:")
+    unique, counts = np.unique(final_preds, return_counts=True)
+
+    for label, count in zip(unique, counts):
+        print(
+            f"class {label}: "
+            f"{count}/{len(final_preds)} "
+            f"({count / len(final_preds) * 100:.2f}%)"
+        )
+
+    print("=" * 70)
 
     print(f"\n=== Ensemble Results (strategy={args.threshold_strategy}) ===")
     if args.threshold_strategy == "youden":
@@ -1160,18 +1305,33 @@ def main():
         writer.writerow(["Fold"] + METRIC_NAMES + ["BACC", "GMEAN", "Threshold_Strategy", "Decision_Threshold"])
         for fi in folds_to_eval:
             fd = fold_logits_dict[fi]
-            fp = fd.get("preds", np.argmax(fd["probs"], axis=1))
-            fs = fd["probs"][:, args.positive_label]
+            fp = fd.get(
+                "preds",
+                np.argmax(fd["probs"], axis=1)
+            )
+            fs = fd["probs"][
+                :, args.positive_label
+            ]
+            fold_threshold = fd["threshold"]
             fm, _, ft = apply_threshold_strategy(
-                fd["labels"], fp, fs,
+                fd["labels"],
+                fp,
+                fs,
                 positive_label=args.positive_label,
-                threshold_strategy=args.threshold_strategy,
-                threshold_value=args.threshold_value,
+                threshold_strategy="fixed",
+                threshold_value=fold_threshold,
                 logits=fd["logits"],
                 calibration_bins=args.calibration_bins,
             )
             writer.writerow(
-                [fi] + [fm[m] for m in METRIC_NAMES] + [fm["BACC"], fm["GMEAN"], args.threshold_strategy, ft]
+                [fi]
+                + [fm[m] for m in METRIC_NAMES]
+                + [
+                    fm["BACC"],
+                    fm["GMEAN"],
+                    "fold_specific_fixed",
+                    ft
+                ]
             )
     
     summary = summarize_fold_metrics(
