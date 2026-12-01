@@ -1,6 +1,6 @@
-# MSAC-Net：用于乳腺癌 IHC 定义 Luminal 状态预测的病灶语义对齐与校准感知网络
+# MSAC-Net：基于病灶语义对齐与校准反馈的多模态网络，用于预测乳腺癌 IHC 定义的 Luminal 状态
 
-> **Multimodal Semantic Alignment and Calibration Network (MSAC-Net)**
+> **MSAC-Net: A Multimodal Network with Lesion Semantic Alignment and Calibration Feedback for Predicting Immunohistochemistry-Defined Luminal Status in Breast Cancer**
 > 术前预测免疫组织化学（IHC）定义的 **Luminal / Non-luminal** 型乳腺癌，融合钼靶（MG，CC/MLO 双视图）、超声（US）与结构化临床变量，联合优化分类性能与置信度可靠性。
 
 [![GitHub repo](https://img.shields.io/badge/GitHub-yueyuanli1%2FMSAC--Net-blue)](https://github.com/yueyuanli1/MSAC-Net)
@@ -14,14 +14,14 @@
 为此，本文提出 **MSAC-Net**，包含三个核心模块：
 
 - **渐进式双向互学习注意力（PBMA, Progressive Bidirectional Mutual-learning Attention）**：通过双向稀疏掩码和两层级联的互学习块，实现 MG 与 US 之间由粗到细的 token 级交互，过滤冗余连接、降低计算量。
-- **解剖语义对齐模块（ASAM, Anatomical Semantic Alignment Module）**：利用分割掩码作为病灶锚点，将 MG / US 的 ROI 特征投影到共享语义空间，以余弦相似度损失约束配对病灶表征一致。
-- **置信度校准与反馈模块（CCFM, Confidence Calibration and Feedback Module）**：在独立校准集上估计分箱校准间隙，作为附加损失反馈至训练过程，实现分类性能与置信度可靠性的联合优化。
+- **辅助语义对齐模块（ASAM, Auxiliary Semantic Alignment Module）**：利用分割掩码作为病灶锚点，将 MG / US 的 ROI 特征投影到共享语义空间，以余弦相似度损失约束配对病灶表征一致。
+- **置信度校准反馈模块（CCFM, Confidence Calibration Feedback Module）**：在独立校准反馈集上估计分箱校准间隙，作为附加损失反馈至训练过程，实现分类性能与置信度可靠性的联合优化。
 
-MSAC-Net 在中心 A 的 401 例患者上开发（患者级 5 折交叉验证），并在中心 B 的 99 例患者上独立测试：**内部 / 外部 AUC 分别为 0.8051 与 0.7965，ECE 分别为 12.20% 与 15.49%**，在分类性能与置信度校准指标上均取得具有竞争力的结果。
+MSAC-Net 在中心 A 的 401 例患者上开发（患者级 5 折交叉验证），并在中心 B 的 174 例患者上独立测试（固定种子 47 划分为 5 个互斥子集，每名患者仅由一个中心 A 模型评估一次）：**内部 / 外部 AUC 分别为 0.8051 与 0.8092，ECE 分别为 12.20% 与 11.42%**，在分类性能与置信度校准指标上均取得具有竞争力的结果。
 
 ## 框架图
 
-整体框架见 `fig/final-1.pdf`（多模态预测方法范式对比）与 `fig/final-2.pdf`（MSAC-Net 网络结构）。
+整体框架见 `fig/final-1.pdf`（MSAC-Net 网络结构）与 `fig/final-2.pdf`（多模态预测方法范式对比）。
 
 ```text
 MG(CC/MLO) ─┐
@@ -38,26 +38,26 @@ US          ─┤── 骨干网络(ResNet-50) ──┐
 
 ## 主要结果
 
-**内部（中心 A，患者级 5 折，均值 ± 95% CI 半宽，单位 %）：**
+**内部（中心 A，患者级 5 折，均值 ± 折间波动，单位 %，与论文 Table I 一致）：**
 
 | 方法 | 模态 | AUC↑ | ACC↑ | REC↑ | PRE↑ | F1↑ | ECE↓ | MCE↓ | NLL↓ | Brier↓ |
 |---|---|---|---|---|---|---|---|---|---|---|
-| CDLS [31] | MG+US+C | 79.78 | 77.80 | 65.68 | 77.06 | 58.34 | 15.80 | 39.43 | 54.83 | 36.13 |
-| **Ours** | **MG+US+C** | **80.51** | **83.05** | **88.69** | **88.69** | **88.37** | **12.20** | **34.30** | **53.98** | **33.83** |
+| CDLS [35] | MG+US+C | 79.78±4.08 | 77.80±5.29 | 77.06±8.64 | 58.34±7.97 | 65.68±7.71 | 15.80±1.78 | 39.43±19.07 | 54.83±4.02 | 36.13±3.62 |
+| **Ours** | **MG+US+C** | **80.51±7.03** | **83.05±3.70** | **88.69±8.37** | **88.69±7.47** | **88.37±2.59** | **12.20±3.49** | **34.30±9.33** | **53.98±6.23** | **33.83±4.19** |
 
-**外部（中心 B，独立测试，均值 ± 95% CI 半宽，单位 %）：**
+**外部（中心 B，5 个互斥子集，每名患者仅由一个中心 A 模型评估一次，均值 ± 子集间波动，单位 %，与论文 Table VI 一致）：**
 
 | 方法 | 模态 | AUC↑ | ACC↑ | REC↑ | PRE↑ | F1↑ | ECE↓ | MCE↓ | NLL↓ | Brier↓ |
 |---|---|---|---|---|---|---|---|---|---|---|
-| CDLS [31] | MG+US+C | 78.55 | 78.79 | 93.33 | 81.82 | 86.60 | 16.54 | 49.35 | 91.45 | 37.82 |
-| **Ours** | **MG+US+C** | **79.65** | **80.61** | **95.83** | **82.09** | **87.99** | **15.49** | **28.23** | **74.28** | **37.77** |
+| CDLS [35] | MG+US+C | 78.26±6.37 | 78.72±4.25 | 78.76±7.89 | 93.59±3.94 | 85.11±4.09 | 12.19±1.68 | 31.26±8.59 | 41.61±5.85 | 26.57±2.50 |
+| **Ours** | **MG+US+C** | **80.92±4.27** | **80.47±3.20** | **80.24±6.84** | **94.39±3.06** | **86.43±3.22** | **11.42±2.45** | **24.90±5.06** | **39.44±3.45** | **25.28±1.08** |
 
 > 完整对比表见论文 Table I–VII；消融（组件 / 模态 / 主干 / 校准方法）与复杂度分析详见论文。
 
 ## 数据集与数据划分协议
 
 - **中心 A（开发队列）**：401 例（Luminal 286 / Non-luminal 115），采用**患者级 5 折交叉验证**。
-- **中心 B（外部测试队列）**：99 例（Luminal 81 / Non-luminal 18），仅用于外部测试，不参与训练、调参或阈值确定。
+- **中心 B（外部测试队列）**：174 例（Luminal 137 / Non-luminal 37），仅用于外部测试，不参与训练、调参或阈值确定。**外部协议**：使用固定随机种子 47 将中心 B 划分为 5 个互斥子集，每个子集由对应的中心 A 模型各评估一次，即每名患者仅被评估一次（与论文 Table VI 一致）。
 
 每折划分如下（相对中心 A 全队列）：
 
@@ -72,7 +72,7 @@ US          ─┤── 骨干网络(ResNet-50) ──┐
 
 **正类定义**：`0 = Luminal`，`1 = Non-luminal`；REC（灵敏度）/SPE/PRE/F1/AUC 以 **Luminal（label 0）为正类**计算（与论文「临床信息加入主要提升敏感度、减少 Luminal 型假阴性」的表述一致），可通过 `--positive_label` 指定。
 
-内部评价采用五折指标的均值 ± 95% 置信区间半宽（基于五折指标的 t 分布，自由度 4）。
+内部评价采用五折指标的均值 ± 折间波动（inter-evaluation variation，与论文报告口径一致）。
 
 ## 环境安装
 
@@ -88,6 +88,8 @@ pip install -r requirements.txt
 ```
 
 主要依赖：PyTorch 2.10.0、torchvision 0.25.0、MONAI 1.5.2、timm 1.0.28、scikit-learn、opencv-python、SimpleITK、nibabel、tensorboard 等（详见 `requirements.txt`）。
+
+> 说明：论文实验基于 **PyTorch 2.1.0 + NVIDIA Tesla V100**；本仓库 `requirements.txt` 为重跑环境（PyTorch 2.10.0）。如需严格复现论文环境，请安装 PyTorch 2.1.0。
 
 ## 数据准备
 
@@ -121,11 +123,11 @@ clinical_dir: "configs/clinical.json"  # 临床/标签信息
 ```
 
 - `label`：0 = Luminal，1 = Non-luminal。
-- `age`：连续变量，仅用对应训练折的均值/标准差标准化（配置见 `age_mean` / `age_std`）。
+- `age`：连续变量。论文协议为仅用**对应训练折**的均值/标准差做标准化；当前代码使用 `config.yaml` 中的全局常数 `age_mean` / `age_std`，后续版本将改为按折计算。
 - `menopausal_state`：0/1 二分类变量。
 - `tumor_location`：用于定位对应 MG/US 文件的标识。
 
-> 说明：论文经 XGBoost 特征重要性筛选后，仅采用「年龄 + 绝经状态」作为模型输入的临床变量，与代码一致。`config.yaml` 中的 `diameter_mean` / `diameter_std` 字段当前未被使用，保留仅作记录。
+> 说明：依据既有临床预后建模文献（论文 [26]），仅采用「年龄 + 绝经状态」作为模型输入的临床变量，与代码一致。`config.yaml` 中的 `diameter_mean` / `diameter_std` 字段当前未被使用，保留仅作记录。
 
 ### 预训练权重
 
@@ -154,6 +156,9 @@ python src/train.py \
   --num_folds 5 \
   --monitor_metric AUC_BACC \
   --threshold_strategy youden \
+  --calibration_feedback_weight 2 \
+  --overconfidence_weight 1 \
+  --calibration_bins 19 \
   --output_root calibration
 ```
 
@@ -163,9 +168,9 @@ python src/train.py \
 - `--use_seg`：启用分割掩码（ROI 裁剪 + 特征门控 + ASAM + ROI 一致性损失）。论文完整模型需开启。
 - `--monitor_metric`：内部验证集上用于选择最佳 epoch 的指标。
 - `--threshold_strategy youden`：在**内部验证集**上按 Youden 指数确定分类阈值；该阈值在测试集上锁定使用，测试集不重新计算阈值。
-- `--calibration_feedback_weight` / `--overconfidence_weight`：CCFM 反馈损失权重。
+- `--calibration_feedback_weight 2` / `--overconfidence_weight 1`：CCFM 反馈损失权重，与论文一致（λ_CCFM = 2，γ_over = 1）。其余 CCFM 超参：τ = 0.8，λ_EMA = 0.8，w_over = 1.0，w_under = 0.25；病灶对齐损失权重 λ_align = 0.05。
 - `--ccfm_bins 5`：CCFM 校准间隙分箱数（默认 5 箱，[0.5, 1] 等宽，与论文 Eq.(8) 一致）。
-- `--calibration_bins 15`：ECE/MCE 报告分箱数（[0,1] 等宽，Guo et al. 标准）。
+- `--calibration_bins 19`：ECE/MCE 报告分箱数（[0,1] 等宽 19 箱，与论文一致）。
 
 ### 消融运行
 
@@ -197,9 +202,10 @@ python src/train.py \
 MSAC-Net-main/
 ├── configs/
 │   ├── config.yaml          # 数据路径与超参数
-│   └── clinical.json        # 临床/标签信息
+│   └── clinical.json        # 临床/标签信息（需自行准备，仓库不含真实数据）
 ├── src/
 │   ├── train.py             # 主训练脚本（5 折 + 60/10/10/20 划分 + CCFM）
+│   ├── external_validation.py  # 中心 B 外部测试脚本（5 折模型集成评估）
 │   ├── dataloader/
 │   │   └── load_data.py     # MyDataset
 │   ├── models/
@@ -211,32 +217,34 @@ MSAC-Net-main/
 ├── portable_calibration.py  # ECE/MCE/NLL/Brier 与后处理校准方法
 ├── environment.yml
 ├── requirements.txt
+├── LICENSE                  # MIT 许可证
 └── README.md
 ```
 
 ## 与论文的对应关系 / 已知说明
 
-- 本仓库当前仅包含中心 A 的 5 折交叉验证训练代码；中心 B 外部测试（论文 Table VI）需自行补充独立测试脚本。
-- `docs/` 中引用的 `scripts/` 运行脚本与原始训练脚本未随本仓库提供。
+- 中心 B 外部测试脚本为 `src/external_validation.py`（对全部患者做 5 折模型集成评估）。论文 Table VI 采用的协议是**固定种子 47 将中心 B 划分为 5 个互斥子集、每名患者仅由一个中心 A 模型评估一次**，该协议版本将随后续更新提供。
+- 本仓库不提供一键运行脚本；请按「训练」一节给出的命令运行，参数已与论文设置对齐。
+- **数据可用性**：受隐私与伦理限制，患者影像、分割掩码与临床数据不随本仓库公开；合理申请并经伦理审批后可向通讯作者获取。`configs/clinical.json` 等文件请按「数据准备」一节给出的格式自行准备（仓库不含真实数据）。
 - 论文表 V 的 `NLL/BRIER` 为原始值 × 100 后以百分比展示，代码输出的 NLL/Brier 为原始数值，注意量纲换算。
+- `fig/` 中部分插图的模块标签沿用了早期命名（如 "Anatomical…"、"ML Block"），以论文 Fig. 1–5 的命名为准，后续将更新。
 
 ## 引用（Citation）
 
 如本工作对您有帮助，请引用：
 
 ```bibtex
-@article{sun2026msac,
-  title   = {MSAC-Net: 用于乳腺癌 IHC 定义 Luminal 状态预测的病灶语义对齐与校准感知网络},
-  author  = {Sun, Yifei and Fan, Fenglei and Jia, Junhao and Deng, Wenming and Xu, Hongxia and Wang, Changmiao and Ge, Ruiquan},
+@article{qin2026msac,
+  title   = {MSAC-Net: A Multimodal Network with Lesion Semantic Alignment and Calibration Feedback for Predicting Immunohistochemistry-Defined Luminal Status in Breast Cancer},
+  author  = {Qin, Feiwei and Li, Yueyuan and Miao, Jingfang and Zhang, Yue and Zhang, Lingyan and Wang, Changmiao},
   journal = {IEEE Transactions on Medical Imaging},
   year    = {2026},
-  note    = {（占位，请替换为实际发表的论文信息）},
   url     = {https://github.com/yueyuanli1/MSAC-Net}
 }
 ```
 
 ## 致谢（Acknowledgement）
 
-This work was supported by the Zhejiang Provincial Natural Science Foundation of China (No. LY21F020017), the Guangxi Science and Technology Program (No. FN2504240022), the National Natural Science Foundation of China (No. 61702146, 62076084, U22A2033, U20A20386), the Guangxi Key R&D Project (No. AB24010167), and the Guangdong Basic and Applied Basic Research Foundation (No. 2025A1515011617).
+This work was supported by the Shenzhen Medical Research Fund (No. C2601016), the Guangxi Science and Technology Program (No. FN2504240022), the Fundamental Research Funds for the Provincial Universities of Zhejiang (No. GK259909299001-006), and the Guangdong Basic and Applied Basic Research Foundation (No. 2025A1515011617).
 
-（本项目受浙江省自然科学基金 No. LY21F020017、广西科技计划项目 No. FN2504240022、国家自然科学基金 No. 61702146/62076084/U22A2033/U20A20386、广西重点研发计划项目 No. AB24010167、广东省基础与应用基础研究基金 No. 2025A1515011617 资助。）
+（本项目受深圳医学研究专项资金 No. C2601016、广西科技计划项目 No. FN2504240022、浙江省省属高校基本科研业务费 No. GK259909299001-006、广东省基础与应用基础研究基金 No. 2025A1515011617 资助。）
