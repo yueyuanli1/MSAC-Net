@@ -134,7 +134,7 @@ def find_best_youden_threshold(labels, scores, positive_label=0):
 def apply_threshold_strategy(
     labels, preds, scores,
     positive_label=0, threshold_strategy="argmax",
-    threshold_value=None, logits=None, calibration_bins=15,
+    threshold_value=None, logits=None, calibration_bins=5,
 ):
     if threshold_strategy == "argmax":
         threshold = np.nan
@@ -200,8 +200,8 @@ def parse_args():
     # Evaluation
     parser.add_argument("--positive_label", type=int, default=0, choices=[0, 1],
                         help="Positive class for SEN/SPE/AUC. 0=Luminal, 1=non-Luminal")
-    parser.add_argument("--calibration_bins", type=int, default=15,
-                        help="Number of bins for ECE/MCE/reliability diagrams")
+    parser.add_argument("--calibration_bins", type=int, default=5,
+                        help="Number of bins for ECE/MCE/reliability diagrams (paper uses 5 equal-width bins)")
     # Threshold strategy for class-imbalance-aware evaluation
     parser.add_argument(
         "--threshold_strategy",
@@ -235,7 +235,7 @@ def parse_args():
 # Utility: metric computation (same logic as training)
 # ---------------------------------------------------------------------------
 
-def compute_binary_metrics(labels, preds, scores, positive_label=0, logits=None, calibration_bins=15):
+def compute_binary_metrics(labels, preds, scores, positive_label=0, logits=None, calibration_bins=5):
     """Compute classification + calibration metrics. Gracefully handles degenerate cases."""
     labels = np.asarray(labels).astype(int)
     preds = np.asarray(preds).astype(int)

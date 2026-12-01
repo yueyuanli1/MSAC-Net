@@ -185,7 +185,7 @@ def build_criterion(train_info, args, device):
     return criterion
 
 
-def compute_probability_metrics(logits, labels, bins=15):
+def compute_probability_metrics(logits, labels, bins=5):
     logits = torch.as_tensor(logits, dtype=torch.float32).cpu()
     labels = torch.as_tensor(labels, dtype=torch.long).cpu()
 
@@ -200,7 +200,7 @@ def compute_probability_metrics(logits, labels, bins=15):
     }
 
 
-def compute_binary_metrics(labels, preds, scores, positive_label=0, logits=None, calibration_bins=15):
+def compute_binary_metrics(labels, preds, scores, positive_label=0, logits=None, calibration_bins=5):
     labels = np.asarray(labels).astype(int)
     preds = np.asarray(preds).astype(int)
     scores = np.asarray(scores).astype(float)
@@ -307,7 +307,7 @@ def apply_threshold_strategy(
     return metrics, thresholded_preds, threshold
 
 
-def save_calibration_outputs(logits, labels, save_dir, prefix="best_val", bins=19):
+def save_calibration_outputs(logits, labels, save_dir, prefix="best_val", bins=5):
     logits = torch.as_tensor(logits, dtype=torch.float32).cpu()
     labels = torch.as_tensor(labels, dtype=torch.long).cpu()
 
@@ -704,13 +704,17 @@ def compute_calibration_bin_gaps(logits, labels, bins=5):
 def update_calibration_gap_table(previous, current, momentum=0.0):
     if previous is None or momentum <= 0:
         return {key: value.clone().detach() for key, value in current.items()}
+    # Paper (Sec. III-D / Eq. 7): for an empty bin, retain the previous smoothed
+    # gap instead of letting the EMA decay it toward zero.
+    empty_bin = current["count"] <= 0
     updated = {}
     for key, value in current.items():
         prev_value = previous.get(key, torch.zeros_like(value))
         if key == "count":
             updated[key] = value.clone().detach()
         else:
-            updated[key] = (momentum * prev_value + (1.0 - momentum) * value).clone().detach()
+            smoothed = momentum * prev_value + (1.0 - momentum) * value
+            updated[key] = torch.where(empty_bin, prev_value, smoothed).clone().detach()
     return updated
 
 
@@ -1691,7 +1695,7 @@ def run_fold(fold_idx, train_info, test_info, args, root_save_dir, device):
     return test_payload
 
 
-def write_fold_outputs(best_payloads, save_dir, positive_label, calibration_bins=15, ccfm_bins=5):
+def write_fold_outputs(best_payloads, save_dir, positive_label, calibration_bins=5, ccfm_bins=5):
     fold_metrics_path = os.path.join(save_dir, "fold_metrics.csv")
     with open(fold_metrics_path, "w", newline="") as f:
         writer = csv.writer(f)
@@ -1893,10 +1897,10 @@ def parse_args():
     parser.add_argument("--cb_beta", type=float, default=0.99)
     parser.add_argument("--focal_gamma", type=float, default=1.5)
     parser.add_argument("--label_smoothing", type=float, default=0.02)
-    parser.add_argument("--calibration_bins", type=int, default=15, help="Number of confidence bins (over [0,1]) for ECE/MCE reporting.")
+    parser.add_argument("--calibration_bins", type=int, default=5, help="Number of confidence bins (over [0,1]) for ECE/MCE reporting. Paper uses 5 equal-width bins (Fig. 6).")
     parser.add_argument("--ccfm_bins", type=int, default=5, help="Number of equal-width confidence bins (over [0.5,1]) for the CCFM gap table and calibration feedback loss.")
-    parser.add_argument("--calibration_feedback_weight", type=float, default=0.05, help="Weight for calibration-gap feedback loss from the previous calibration-feedback split epoch.")
-    parser.add_argument("--overconfidence_weight", type=float, default=0.05, help="Weight for penalizing high-confidence wrong predictions during training.")
+    parser.add_argument("--calibration_feedback_weight", type=float, default=2.0, help="Weight for calibration-gap feedback loss from the previous calibration-feedback split epoch (paper lambda_CCFM=2).")
+    parser.add_argument("--overconfidence_weight", type=float, default=1.0, help="Weight for penalizing high-confidence wrong predictions during training (paper gamma_over=1).")
     parser.add_argument("--over_gap_weight", type=float, default=1.0, help="Weight for overconfidence bin gap inside calibration feedback.")
     parser.add_argument("--under_gap_weight", type=float, default=0.25, help="Weight for underconfidence bin gap inside calibration feedback.")
     parser.add_argument("--calibration_gap_momentum", type=float, default=0.8, help="Moving-average momentum for calibration gap feedback. 0 disables smoothing.")
