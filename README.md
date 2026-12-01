@@ -123,7 +123,7 @@ clinical_dir: "configs/clinical.json"  # 临床/标签信息
 ```
 
 - `label`：0 = Luminal，1 = Non-luminal。
-- `age`：连续变量。论文协议为仅用**对应训练折**的均值/标准差做标准化；当前代码使用 `config.yaml` 中的全局常数 `age_mean` / `age_std`，后续版本将改为按折计算。
+- `age`：连续变量，仅用**对应训练折**的均值/标准差做标准化（避免数据泄漏）。
 - `menopausal_state`：0/1 二分类变量。
 - `tumor_location`：用于定位对应 MG/US 文件的标识。
 
@@ -137,9 +137,27 @@ clinical_dir: "configs/clinical.json"  # 临床/标签信息
 pretrained/RadImageNet_pytorch/{ResNet50,DenseNet121,InceptionV3}.pt
 ```
 
-ViT-B/16 与 VGG16 使用 ImageNet 权重，路径分别通过环境变量 `VIT_PRETRAINED_WEIGHTS`、`VGG16_PRETRAINED_WEIGHTS` 指定。
+ViT-B/16 与 VGG16 使用 ImageNet 权重，路径分别通过环境变量 `VIT_PRETRAINED_WEIGHTS`、`VGG16_PRETRAINED_WEIGHTS` 指定（默认路径见 `src/models/MSHF_roi_consistency_progressive_sparse.py`）。
 
-若权重文件缺失，模型将回退到随机初始化并打印警告（不会崩溃）。
+**权重不随本仓库提供**（单文件常超过 GitHub 100 MB 限制）。请用附带脚本从官方来源下载并自动放到上述路径：
+
+```bash
+python scripts/download_pretrained.py --all          # 下载全部主干权重
+python scripts/download_pretrained.py --backbone ResNet50   # 仅下载某一个
+python scripts/download_pretrained.py --all --verify        # 按记录的 SHA256 校验完整性
+```
+
+官方来源与许可：
+
+| 主干 | 权重来源 | 官方链接 |
+|---|---|---|
+| ResNet-50 / DenseNet-121 / InceptionV3 | RadImageNet（Mei et al., *Radiology: Artificial Intelligence*, 2022） | https://github.com/BMEII-AI/RadImageNet （PyTorch 权重 Google Drive: https://drive.google.com/file/d/1RHt2GnuOYlc_gcoTETtBDSW73mFyRAtR/view ） |
+| VGG16 | torchvision 官方 ImageNet 权重 | https://download.pytorch.org/models/vgg16-397923af.pth |
+| ViT-B/16 | Google 官方 ImageNet-21k 权重（`.npz`） | https://storage.googleapis.com/vit_models/imagenet21k/ViT-B_16.npz |
+
+使用 RadImageNet 权重请引用 Mei et al. 2022；权重许可归各发布方所有，本仓库 MIT 许可仅覆盖代码。首次下载后脚本会打印每个文件的 SHA256，将其填入 `pretrained/sha256.json` 后即可用 `--verify` 校验。
+
+若权重文件缺失，模型将回退到随机初始化并打印警告（不会崩溃）——**这会导致复现结果与论文不符，请务必下载后再训练**。
 
 ## 训练
 
@@ -158,7 +176,7 @@ python src/train.py \
   --threshold_strategy youden \
   --calibration_feedback_weight 2 \
   --overconfidence_weight 1 \
-  --calibration_bins 19 \
+  --calibration_bins 5 \
   --output_root calibration
 ```
 
@@ -169,8 +187,9 @@ python src/train.py \
 - `--monitor_metric`：内部验证集上用于选择最佳 epoch 的指标。
 - `--threshold_strategy youden`：在**内部验证集**上按 Youden 指数确定分类阈值；该阈值在测试集上锁定使用，测试集不重新计算阈值。
 - `--calibration_feedback_weight 2` / `--overconfidence_weight 1`：CCFM 反馈损失权重，与论文一致（λ_CCFM = 2，γ_over = 1）。其余 CCFM 超参：τ = 0.8，λ_EMA = 0.8，w_over = 1.0，w_under = 0.25；病灶对齐损失权重 λ_align = 0.05。
-- `--ccfm_bins 5`：CCFM 校准间隙分箱数（默认 5 箱，[0.5, 1] 等宽，与论文 Eq.(8) 一致）。
-- `--calibration_bins 19`：ECE/MCE 报告分箱数（[0,1] 等宽 19 箱，与论文一致）。
+- `--ccfm_bins 5`：CCFM 校准间隙分箱数（5 箱，[0.5, 1] 等宽，与论文 Eq.(8) / 算法 1 一致）。
+- `--calibration_bins 5`：ECE/MCE 报告与可靠性图分箱数（[0,1] 等宽 5 箱，与论文 Fig. 6 一致）。
+- 上述四个核心超参的 argparse 默认值已同步为论文/调参最优值（λ_CCFM=2、γ_over=1、5 箱），直接运行即为论文配置。
 
 ### 消融运行
 
@@ -205,12 +224,16 @@ MSAC-Net-main/
 │   └── clinical.json        # 临床/标签信息（需自行准备，仓库不含真实数据）
 ├── src/
 │   ├── train.py             # 主训练脚本（5 折 + 60/10/10/20 划分 + CCFM）
-│   ├── external_validation.py  # 中心 B 外部测试脚本（5 折模型集成评估）
+│   ├── external_validation.py  # 中心 B 外部测试：5 折模型软投票集成
+│   ├── external_validation_five_subsets.py  # 中心 B 外部测试：论文 Table VI 五子集协议
 │   ├── dataloader/
 │   │   └── load_data.py     # MyDataset
 │   ├── models/
 │   │   └── MSHF_roi_consistency_progressive_sparse.py  # MSAC-Net 模型
 │   └── plot_calibration_dca_roi_progressive_sparse.py  # 校准/可靠性/DCA 绘图
+├── scripts/
+│   └── download_pretrained.py  # 官方来源下载预训练权重 + SHA256 校验
+├── pretrained/              # 权重（不随仓库提供，用脚本下载；含 sha256.json 模板）
 ├── docs/
 │   └── roi_consistency_progressive_sparse_module.md
 ├── fig/                     # 论文插图（框架/可靠性/热力图，PDF）
@@ -223,7 +246,20 @@ MSAC-Net-main/
 
 ## 与论文的对应关系 / 已知说明
 
-- 中心 B 外部测试脚本为 `src/external_validation.py`（对全部患者做 5 折模型集成评估）。论文 Table VI 采用的协议是**固定种子 47 将中心 B 划分为 5 个互斥子集、每名患者仅由一个中心 A 模型评估一次**，该协议版本将随后续更新提供。
+- **中心 B 外部测试脚本有两个**，用途不同：
+  - `src/external_validation.py`：对**全部**中心 B 患者做 5 折模型软投票集成评估（辅助参考）。
+  - `src/external_validation_five_subsets.py`：**论文 Table VI 协议**——固定种子 47 将中心 B 划分为 5 个互斥子集，每个子集仅由对应的一个中心 A 模型评估一次，即每名患者只被评估一次；最终汇总 5 个子集的指标（均值 ± 波动）。核对论文外部结果请用此脚本：
+
+    ```bash
+    python src/external_validation_five_subsets.py \
+      --checkpoint_root /path/to/training/output \
+      --config_path configs/external_config.yaml \
+      --backbone ResNet50 --modalities mg,us,clinical \
+      --use_seg --calibration_bins 5 \
+      --output_dir /path/to/results
+    ```
+
+    若掌握论文实际使用的患者→子集划分，可用 `--subsets_json` 提供精确分组（格式：子集编号 → 患者 ID 列表）以完全复现；未提供时按 seed 47 确定性划分并保存至输出目录的 `centerB_subsets.json`。
 - 本仓库不提供一键运行脚本；请按「训练」一节给出的命令运行，参数已与论文设置对齐。
 - **数据可用性**：受隐私与伦理限制，患者影像、分割掩码与临床数据不随本仓库公开；合理申请并经伦理审批后可向通讯作者获取。`configs/clinical.json` 等文件请按「数据准备」一节给出的格式自行准备（仓库不含真实数据）。
 - 论文表 V 的 `NLL/BRIER` 为原始值 × 100 后以百分比展示，代码输出的 NLL/Brier 为原始数值，注意量纲换算。
@@ -236,7 +272,7 @@ MSAC-Net-main/
 ```bibtex
 @article{qin2026msac,
   title   = {MSAC-Net: A Multimodal Network with Lesion Semantic Alignment and Calibration Feedback for Predicting Immunohistochemistry-Defined Luminal Status in Breast Cancer},
-  author  = {Qin, Feiwei and Li, Yueyuan and Miao, Jingfang and Zhang, Yue and Zhang, Lingyan and Wang, Changmiao},
+  author  = {Qin, Feiwei and Li, Yueyuan and Jiang, Xinjie and Miao, Jingfang and Zhang, Yue and Wan, Xiang and Zhang, Lingyan and Wang, Changmiao},
   journal = {IEEE Transactions on Medical Imaging},
   year    = {2026},
   url     = {https://github.com/yueyuanli1/MSAC-Net}

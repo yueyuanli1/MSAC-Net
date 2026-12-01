@@ -25,7 +25,7 @@ def accuracy(logits, labels):
     return (preds == labels.long()).float().mean()
 
 
-def expected_calibration_error(logits, labels, bins=15):
+def expected_calibration_error(logits, labels, bins=5):
     probs = F.softmax(logits, dim=-1)
     confidences, predictions = probs.max(dim=-1)
     accuracies = predictions.eq(labels.long())
@@ -42,7 +42,7 @@ def expected_calibration_error(logits, labels, bins=15):
     return ece
 
 
-def maximum_calibration_error(logits, labels, bins=15):
+def maximum_calibration_error(logits, labels, bins=5):
     probs = F.softmax(logits, dim=-1)
     confidences, predictions = probs.max(dim=-1)
     accuracies = predictions.eq(labels.long())
