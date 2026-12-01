@@ -1,0 +1,8 @@
+{
+  "_说明": "首次运行 scripts/download_pretrained.py 后，把屏幕打印的 SHA256 值填入对应键；之后加 --verify 即可校验完整性。留空则跳过校验。",
+  "pretrained/RadImageNet_pytorch/ResNet50.pt": "",
+  "pretrained/RadImageNet_pytorch/DenseNet121.pt": "",
+  "pretrained/RadImageNet_pytorch/InceptionV3.pt": "",
+  "pretrained/torchvision/VGG16.pth": "",
+  "pretrained/vit_models/imagenet21k/ViT-B_16.npz": ""
+}
